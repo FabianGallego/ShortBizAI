@@ -2142,7 +2142,46 @@ export async function POST(request: Request) {
     if (action === "generate-visual") {
       return await generateVisualOnly(formData, workDir);
     }
-    return await generateAudioForApprovedVisual(formData, workDir);
+
+    // Solo se registra el comercial final, después de integrar narración y música.
+    const finalResponse = await generateAudioForApprovedVisual(formData, workDir);
+    if (!finalResponse.ok) return finalResponse;
+
+    const finalData = await finalResponse.clone().json().catch(() => null);
+    const empresaId = Number(clean(formData.get("empresaId")));
+    let librarySaved = false;
+    let libraryWarning: string | null = null;
+
+    if (finalData?.videoUrl && Number.isInteger(empresaId) && empresaId > 0) {
+      const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+      if (!serviceKey) {
+        libraryWarning = "Falta SUPABASE_SERVICE_ROLE_KEY; el video se generó, pero no se guardó en la videoteca.";
+      } else {
+        const admin = createClient(
+          process.env.NEXT_PUBLIC_SUPABASE_URL!,
+          serviceKey,
+          { auth: { persistSession: false, autoRefreshToken: false } }
+        );
+        const { error: saveError } = await admin.from("videos").insert({
+          empresa_id: empresaId,
+          titulo: clean(formData.get("title"), "Comercial ShortBizAI") || "Comercial ShortBizAI",
+          estado: "completado",
+          fecha: new Date().toISOString().slice(0, 10),
+          plataformas: clean(formData.get("platform")),
+          urls: { final: finalData.videoUrl },
+        });
+        if (saveError) {
+          console.error("ERROR GUARDANDO VIDEO EN VIDEOTECA:", saveError);
+          libraryWarning = `El comercial se generó, pero no se pudo guardar en la videoteca: ${saveError.message}`;
+        } else {
+          librarySaved = true;
+        }
+      }
+    } else {
+      libraryWarning = "El comercial se generó, pero faltó identificar la empresa para guardarlo en la videoteca.";
+    }
+
+    return NextResponse.json({ ...finalData, librarySaved, libraryWarning });
 
   } catch (error) {
 

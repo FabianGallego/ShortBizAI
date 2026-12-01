@@ -656,6 +656,16 @@ export default function Dashboard() {
                 </span>
               </div>
 
+              <a
+                href="/cliente/videos"
+                className="flex items-center gap-3 rounded-xl px-3.5 py-3 text-sm text-[#c2aa91] transition hover:bg-[#332015] hover:text-[#f1e2d2]"
+              >
+                <span className="text-[#d1a774]">
+                  <Icon name="video" size={18} />
+                </span>
+                Videos
+              </a>
+
               <div className="flex cursor-default items-center justify-between rounded-xl px-3.5 py-3 text-sm text-[#806650]">
                 <span className="flex items-center gap-3">
                   <Icon name="users" size={18} />
