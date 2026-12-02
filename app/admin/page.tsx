@@ -1135,6 +1135,7 @@ export default function AdminPage() {
           </div>
 
           {empresaProduccionId !== null && (
+            <>
             <div style={{ marginTop: 22, border: "1px solid #d4d4d8", borderRadius: 14, overflow: "hidden" }}>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", padding: "14px 16px", background: "#f8fafc", borderBottom: "1px solid #e4e4e7" }}>
                 <div>
@@ -1208,6 +1209,7 @@ export default function AdminPage() {
                 </div>
               )}
             </section>
+            </>
           )}
         </section>
 
