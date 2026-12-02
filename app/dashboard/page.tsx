@@ -645,6 +645,14 @@ export default function Dashboard() {
                 Inicio
               </a>
 
+              <a
+                href="/cliente/videos"
+                className="flex items-center gap-3 rounded-xl px-3.5 py-3 text-sm text-[#c2aa91] transition hover:bg-[#332015] hover:text-[#f1e2d2]"
+              >
+                <Icon name="video" size={18} />
+                Videos
+              </a>
+
               <div className="flex cursor-default items-center justify-between rounded-xl px-3.5 py-3 text-sm text-[#806650]">
                 <span className="flex items-center gap-3">
                   <Icon name="calendar" size={18} />
@@ -655,16 +663,6 @@ export default function Dashboard() {
                   Pronto
                 </span>
               </div>
-
-              <a
-                href="/cliente/videos"
-                className="flex items-center gap-3 rounded-xl px-3.5 py-3 text-sm text-[#c2aa91] transition hover:bg-[#332015] hover:text-[#f1e2d2]"
-              >
-                <span className="text-[#d1a774]">
-                  <Icon name="video" size={18} />
-                </span>
-                Videos
-              </a>
 
               <div className="flex cursor-default items-center justify-between rounded-xl px-3.5 py-3 text-sm text-[#806650]">
                 <span className="flex items-center gap-3">
@@ -954,6 +952,19 @@ export default function Dashboard() {
                 </h2>
 
                 <div className="mt-6 space-y-2">
+
+                  <a href="/cliente/videos" className="group flex items-center justify-between rounded-xl border border-[#dfd1c2] bg-[#fbf7f2] p-4 transition hover:border-[#c7b29d] hover:bg-white">
+                    <div className="flex items-center gap-3">
+                      <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#ebe0d5] text-[#77563a]">
+                        <Icon name="video" size={17} />
+                      </div>
+                      <div>
+                        <p className="text-sm font-semibold text-[#4a3222]">Mis videos</p>
+                        <p className="text-[11px] text-[#9a8069]">Reproduce y descarga tus comerciales</p>
+                      </div>
+                    </div>
+                    <Icon name="arrow" size={16} />
+                  </a>
 
                   <div className="group flex items-center justify-between rounded-xl border border-[#dfd1c2] bg-[#fbf7f2] p-4 transition hover:border-[#c7b29d] hover:bg-white">
 

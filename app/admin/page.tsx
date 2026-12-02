@@ -26,6 +26,35 @@ type Perfil = {
   activo: boolean | null;
 };
 
+type VideoBiblioteca = {
+  id: number;
+  empresa_id: number | null;
+  titulo: string | null;
+  estado: string | null;
+  fecha: string | null;
+  plataformas: string | null;
+  urls: unknown;
+};
+
+function obtenerUrlFinal(urls: unknown): string {
+  if (typeof urls === "string") {
+    try {
+      const parsed = JSON.parse(urls);
+      return obtenerUrlFinal(parsed);
+    } catch {
+      return urls.startsWith("http") ? urls : "";
+    }
+  }
+
+  if (urls && typeof urls === "object") {
+    const item = urls as Record<string, unknown>;
+    const candidato = item.final || item.video || item.url;
+    return typeof candidato === "string" ? candidato : "";
+  }
+
+  return "";
+}
+
 type FormularioEmpresa = {
   nombre: string;
   propietario: string;
@@ -84,6 +113,11 @@ export default function AdminPage() {
   // Empresa activa en el productor integrado del panel Super Admin.
   const [empresaProduccionId, setEmpresaProduccionId] =
     useState<number | null>(null);
+
+  const [videosEmpresa, setVideosEmpresa] = useState<VideoBiblioteca[]>([]);
+  const [cargandoVideos, setCargandoVideos] = useState(false);
+  const [errorVideos, setErrorVideos] = useState("");
+  const [versionVideos, setVersionVideos] = useState(0);
 
   const [mostrarPropietario, setMostrarPropietario] =
     useState(false);
@@ -585,6 +619,47 @@ export default function AdminPage() {
     }
   }
 
+  useEffect(() => {
+    let cancelado = false;
+
+    async function cargarVideosEmpresa() {
+      if (empresaProduccionId === null) {
+        setVideosEmpresa([]);
+        setErrorVideos("");
+        return;
+      }
+
+      setCargandoVideos(true);
+      setErrorVideos("");
+
+      const { data, error } = await supabase
+        .from("videos")
+        .select("id, empresa_id, titulo, estado, fecha, plataformas, urls")
+        .eq("empresa_id", empresaProduccionId)
+        .eq("estado", "completado")
+        .order("fecha", { ascending: false });
+
+      if (cancelado) return;
+
+      if (error) {
+        setErrorVideos(
+          `No se pudo cargar la videoteca: ${error.message}`
+        );
+        setVideosEmpresa([]);
+      } else {
+        setVideosEmpresa((data || []) as VideoBiblioteca[]);
+      }
+
+      setCargandoVideos(false);
+    }
+
+    cargarVideosEmpresa();
+
+    return () => {
+      cancelado = true;
+    };
+  }, [empresaProduccionId, versionVideos]);
+
   if (cargando) {
     return (
       <main
@@ -1074,6 +1149,65 @@ export default function AdminPage() {
                 style={{ display: "block", width: "100%", height: "1800px", border: 0, background: "#fff" }}
               />
             </div>
+
+            <section style={{ marginTop: 22, ...cardStyle }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 19, fontWeight: 800 }}>
+                    Videoteca del negocio
+                  </h3>
+                  <p style={{ margin: "6px 0 0", color: "#71717a", fontSize: 13 }}>
+                    Comerciales terminados asociados a {empresas.find((item) => item.id === empresaProduccionId)?.nombre || "esta empresa"}.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setVersionVideos((actual) => actual + 1)}
+                  style={{ border: "1px solid #d4d4d8", borderRadius: 9, padding: "9px 13px", background: "#fff", fontWeight: 700, cursor: "pointer" }}
+                >
+                  Actualizar lista
+                </button>
+              </div>
+
+              {cargandoVideos ? (
+                <p style={{ color: "#71717a", marginTop: 18 }}>Cargando videos...</p>
+              ) : errorVideos ? (
+                <p style={{ color: "#b91c1c", marginTop: 18 }}>{errorVideos}</p>
+              ) : videosEmpresa.length === 0 ? (
+                <div style={{ marginTop: 18, padding: 22, border: "1px dashed #d4d4d8", borderRadius: 12, color: "#71717a", textAlign: "center" }}>
+                  Todavía no hay comerciales terminados guardados para este negocio.
+                </div>
+              ) : (
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 16, marginTop: 18 }}>
+                  {videosEmpresa.map((video) => {
+                    const url = obtenerUrlFinal(video.urls);
+                    return (
+                      <article key={video.id} style={{ border: "1px solid #e4e4e7", borderRadius: 13, overflow: "hidden", background: "#fff" }}>
+                        {url ? (
+                          <video src={url} controls preload="metadata" style={{ display: "block", width: "100%", aspectRatio: "16 / 9", background: "#09090b" }} />
+                        ) : (
+                          <div style={{ aspectRatio: "16 / 9", display: "grid", placeItems: "center", background: "#f4f4f5", color: "#71717a", fontSize: 13 }}>
+                            No hay URL de reproducción disponible
+                          </div>
+                        )}
+                        <div style={{ padding: 14 }}>
+                          <div style={{ fontWeight: 800 }}>{video.titulo || `Comercial #${video.id}`}</div>
+                          <div style={{ marginTop: 5, color: "#71717a", fontSize: 12 }}>
+                            {video.fecha ? new Date(`${video.fecha}T12:00:00`).toLocaleDateString("es-US") : "Fecha no registrada"}
+                            {video.plataformas ? ` · ${video.plataformas}` : ""}
+                          </div>
+                          {url && (
+                            <a href={url} target="_blank" rel="noreferrer" download style={{ display: "inline-block", marginTop: 12, color: "#1d4ed8", fontSize: 13, fontWeight: 700 }}>
+                              Abrir / descargar video
+                            </a>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
           )}
         </section>
 
