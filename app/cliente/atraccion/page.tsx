@@ -62,6 +62,8 @@ export default function AtraccionPage() {
 
   const [videos, setVideos] = useState<VideoItem[]>([]);
   const [businessName, setBusinessName] = useState("");
+  const [empresaId, setEmpresaId] = useState<number | null>(null);
+  const [libraryMessage, setLibraryMessage] = useState("");
   const [reservationUrl, setReservationUrl] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -166,24 +168,39 @@ export default function AtraccionPage() {
           return;
         }
 
-        // Atracción es una herramienta privada de producción del Super Admin.
-        // Los propietarios y usuarios de negocio no pueden abrir este módulo.
-        if (perfil.rol !== "super_admin" || perfil.activo === false) {
-          setError("Este módulo de producción está reservado al equipo administrador de ShortBizAI.");
+        if (perfil.activo === false) {
+          setError("Tu cuenta está inactiva. Contacta al administrador.");
           return;
         }
 
-        const empresaIdParam = new URLSearchParams(window.location.search).get("empresaId");
-        if (!empresaIdParam) {
-          setError("Selecciona una empresa desde el panel Super Admin.");
+        let selectedEmpresaId: number;
+        if (perfil.rol === "super_admin") {
+          const empresaIdParam = new URLSearchParams(window.location.search).get("empresaId");
+          selectedEmpresaId = Number(empresaIdParam);
+          if (!Number.isInteger(selectedEmpresaId) || selectedEmpresaId <= 0) {
+            setError("Selecciona una empresa válida desde el panel Super Admin.");
+            return;
+          }
+        } else if (perfil.rol === "propietario") {
+          const { data: relacion, error: relacionError } = await supabase
+            .from("usuarios_empresas")
+            .select("empresa_id, rol, activo")
+            .eq("user_id", user.id)
+            .eq("rol", "propietario")
+            .eq("activo", true)
+            .maybeSingle();
+
+          if (relacionError || !relacion || relacion.activo !== true || !relacion.empresa_id) {
+            setError("No tienes una empresa activa vinculada como propietario.");
+            return;
+          }
+          selectedEmpresaId = Number(relacion.empresa_id);
+        } else {
+          setError("Este módulo está disponible únicamente para el administrador y el propietario de la empresa.");
           return;
         }
 
-        const empresaId = Number(empresaIdParam);
-        if (!Number.isInteger(empresaId) || empresaId <= 0) {
-          setError("La empresa seleccionada no es válida.");
-          return;
-        }
+        setEmpresaId(selectedEmpresaId);
 
         const {
           data: empresa,
@@ -191,7 +208,7 @@ export default function AtraccionPage() {
         } = await supabase
           .from("empresas")
           .select("id, nombre, url_reservas")
-          .eq("id", empresaId)
+          .eq("id", selectedEmpresaId)
           .maybeSingle();
 
         if (empresaError) {
@@ -212,7 +229,9 @@ export default function AtraccionPage() {
           error: videosError,
         } = await supabase
           .from("videos")
-          .select("*");
+          .select("*")
+          .eq("empresa_id", selectedEmpresaId)
+          .eq("estado", "completado");
 
         if (videosError) {
           console.warn(
@@ -323,6 +342,8 @@ export default function AtraccionPage() {
     try {
       const body = new FormData();
       body.append("action", "director-plan");
+      if (!empresaId) throw new Error("No se identificó la empresa activa.");
+      body.append("empresaId", String(empresaId));
       body.append("sourceType", options.sourceType);
       body.append("duration", String(options.duration || 15));
       body.append("prompt", options.prompt.trim());
@@ -513,6 +534,8 @@ async function handlePrepareVideo(data: VideoFormData) {
     const body = new FormData();
 
     body.append("action", "prepare");
+      if (!empresaId) throw new Error("No se identificó la empresa activa.");
+      body.append("empresaId", String(empresaId));
     body.append("sourceType", data.sourceType);
     body.append("duration", String(data.duration || 15));
     body.append("prompt", (data.prompt || "").trim());
@@ -636,6 +659,8 @@ async function handlePrepareVideo(data: VideoFormData) {
 
       const body = new FormData();
       body.append("action", "generate-visual");
+      if (!empresaId) throw new Error("No se identificó la empresa activa.");
+      body.append("empresaId", String(empresaId));
       body.append("preparedKind", "poster");
       body.append("posterImage", posterFile);
       posterSceneFiles.slice(0, 6).forEach((file) => body.append("posterSceneImages", file));
@@ -689,6 +714,8 @@ async function handlePrepareVideo(data: VideoFormData) {
 
       const body = new FormData();
       body.append("action", "generate-visual");
+      if (!empresaId) throw new Error("No se identificó la empresa activa.");
+      body.append("empresaId", String(empresaId));
       body.append("preparedKind", "video");
       body.append("preparedVideo", new File([preliminaryVideoBlob], "shortbizai-preliminary.mp4", { type: "video/mp4" }));
       body.append("duration", String(formData.duration || 15));
@@ -752,6 +779,8 @@ async function handlePrepareVideo(data: VideoFormData) {
       setIsGeneratingVideo(true);
       const body = new FormData();
       body.append("action", "generate-audio");
+      if (!empresaId) throw new Error("No se identificó la empresa activa.");
+      body.append("empresaId", String(empresaId));
       body.append("visualVideoUrl", visualVideoUrl);
       body.append("title", premiumForm.title.trim());
       body.append("description", premiumForm.description.trim());
@@ -771,7 +800,7 @@ async function handlePrepareVideo(data: VideoFormData) {
       if (backgroundMusicFile) body.append("backgroundMusic", backgroundMusicFile);
 
       const response = await fetchVideoAI(body);
-      let result: { success?: boolean; videoUrl?: string; error?: string; message?: string };
+      let result: { success?: boolean; videoUrl?: string; error?: string; message?: string; librarySaved?: boolean; libraryWarning?: string };
       try {
         result = await response.json();
       } catch {
@@ -780,6 +809,20 @@ async function handlePrepareVideo(data: VideoFormData) {
       if (!response.ok) throw new Error(result.error || result.message || "No se pudo crear el audio final.");
       if (!result.videoUrl) throw new Error("No se recibió el video final con audio.");
       setVideoUrl(result.videoUrl);
+      if (result.librarySaved) {
+        setLibraryMessage("El comercial final se guardó en la biblioteca de esta empresa.");
+        const { data: updatedVideos, error: refreshError } = await supabase
+          .from("videos")
+          .select("*")
+          .eq("empresa_id", empresaId)
+          .eq("estado", "completado");
+        if (!refreshError) setVideos((updatedVideos || []) as VideoItem[]);
+      } else {
+        setLibraryMessage(
+          result.libraryWarning ||
+          "El comercial está listo, pero no se confirmó su guardado en la biblioteca."
+        );
+      }
       alert("¡Audio integrado! El comercial final está listo.");
     } catch (err) {
       console.error("ERROR GENERANDO AUDIO:", err);
@@ -849,6 +892,12 @@ async function handlePrepareVideo(data: VideoFormData) {
           (item): item is string =>
             typeof item === "string"
         );
+      }
+
+      if (typeof video.urls === "object" && video.urls !== null) {
+        const urlObject = video.urls as Record<string, unknown>;
+        const finalUrl = urlObject.final || urlObject.video || urlObject.url;
+        return typeof finalUrl === "string" ? [finalUrl] : [];
       }
 
       return [];
@@ -1477,6 +1526,11 @@ async function handlePrepareVideo(data: VideoFormData) {
 
         {videoUrl && (
           <section className="mb-8 rounded-3xl border border-emerald-200 bg-white p-6 shadow-sm md:p-8">
+            {libraryMessage && (
+              <div className="mb-4 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm font-medium text-blue-900">
+                {libraryMessage}
+              </div>
+            )}
             <p className="text-sm font-bold uppercase tracking-wide text-emerald-700">
               Proceso completado
             </p>

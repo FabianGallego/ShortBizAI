@@ -9,6 +9,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 
 import {
 
@@ -43,6 +44,7 @@ export const maxDuration = 300;
 
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const VIDEO_BUCKET = "videos-shortbizai";
 
 const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
 
@@ -1965,9 +1967,67 @@ async function generateAudioForApprovedVisual(formData: FormData, workDir: strin
     await runFfmpeg(["-i", path.basename(uploadedMusicPath), "-map", "0:a:0", "-t", "1", "-f", "null", "-"], workDir);
   }
 
-  const finalPath = await finishPremiumVideo(visualPath, workDir, fields, uploadedMusicPath, null, true);
+  const finalPath = await finishPremiumVideo(
+    visualPath,
+    workDir,
+    fields,
+    uploadedMusicPath,
+    null,
+    true
+  );
+
+  // Fal.ai conserva una copia de respaldo; Supabase Storage será el archivo
+  // permanente que utiliza la videoteca de cada empresa.
   const videoUrl = await uploadFinalVideo(finalPath);
-  return NextResponse.json({ success: true, videoUrl, stage: "complete", visualRegenerated: false });
+  let storagePath: string | null = null;
+  let storageWarning: string | null = null;
+
+  try {
+    const empresaId = Number(formData.get("empresaId"));
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+    if (!Number.isInteger(empresaId) || empresaId <= 0) {
+      throw new Error("No se identificó una empresa válida para guardar el video.");
+    }
+    if (!supabaseUrl || !serviceKey) {
+      throw new Error("Falta la configuración de almacenamiento de Supabase.");
+    }
+
+    const admin = createClient(supabaseUrl, serviceKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const fileBytes = await readFile(finalPath);
+    storagePath = `${empresaId}/${randomUUID()}-shortbizai.mp4`;
+
+    const { error: uploadError } = await admin.storage
+      .from(VIDEO_BUCKET)
+      .upload(storagePath, fileBytes, {
+        contentType: "video/mp4",
+        cacheControl: "3600",
+        upsert: false,
+      });
+
+    if (uploadError) {
+      storagePath = null;
+      throw uploadError;
+    }
+  } catch (error) {
+    console.error("ERROR GUARDANDO VIDEO FINAL EN SUPABASE STORAGE:", error);
+    storageWarning = error instanceof Error
+      ? error.message
+      : "No se pudo guardar el archivo final en Supabase Storage.";
+  }
+
+  return NextResponse.json({
+    success: true,
+    videoUrl,
+    storagePath,
+    storageBucket: storagePath ? VIDEO_BUCKET : null,
+    storageWarning,
+    stage: "complete",
+    visualRegenerated: false,
+  });
 }
 
 /* =========================================================
@@ -2055,35 +2115,119 @@ async function generateDirectorPlan(
 
 
 
-async function verificarSuperAdmin(request: Request): Promise<boolean> {
+type VideoActorContext = {
+  userId: string;
+  role: "super_admin" | "propietario";
+  empresaId: number;
+};
+
+async function verificarAccesoVideo(
+  request: Request,
+  requestedEmpresaId: number
+): Promise<{ context?: VideoActorContext; response?: NextResponse }> {
   const authorization = request.headers.get("authorization") || "";
   const token = authorization.replace(/^Bearer\s+/i, "").trim();
-  if (!token) return false;
+  if (!token) {
+    return { response: NextResponse.json({ success: false, error: "Debes iniciar sesión." }, { status: 401 }) };
+  }
 
-  const supabaseAuth = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    {
-      global: { headers: { Authorization: `Bearer ${token}` } },
-      auth: {
-        persistSession: false,
-        autoRefreshToken: false,
-        detectSessionInUrl: false,
-      },
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !anonKey || !serviceKey) {
+    console.error("Falta configuración de Supabase para validar permisos de video.");
+    return { response: NextResponse.json({ success: false, error: "No se pudo validar el acceso a la videoteca." }, { status: 500 }) };
+  }
+
+  const authClient = createClient(url, anonKey, {
+    global: { headers: { Authorization: `Bearer ${token}` } },
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  });
+  const { data: userData, error: userError } = await authClient.auth.getUser(token);
+  if (userError || !userData.user) {
+    return { response: NextResponse.json({ success: false, error: "La sesión no es válida." }, { status: 401 }) };
+  }
+
+  // Las comprobaciones de autorización se hacen con service role en servidor.
+  const admin = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
+  const { data: perfil, error: perfilError } = await admin
+    .from("perfiles").select("rol, activo").eq("user_id", userData.user.id).maybeSingle();
+  if (perfilError) {
+    console.error("ERROR VALIDANDO PERFIL PARA VIDEO:", perfilError);
+    return { response: NextResponse.json({ success: false, error: "No fue posible comprobar tu perfil." }, { status: 500 }) };
+  }
+  if (!perfil || perfil.activo !== true) {
+    return { response: NextResponse.json({ success: false, error: "Tu cuenta no está activa." }, { status: 403 }) };
+  }
+
+  let empresaId = requestedEmpresaId;
+  let role: VideoActorContext["role"];
+  if (perfil.rol === "super_admin") {
+    role = "super_admin";
+    if (!Number.isInteger(empresaId) || empresaId <= 0) {
+      return { response: NextResponse.json({ success: false, error: "Selecciona una empresa válida." }, { status: 400 }) };
     }
-  );
+  } else if (perfil.rol === "propietario") {
+    role = "propietario";
+    const { data: relacion, error: relacionError } = await admin
+      .from("usuarios_empresas")
+      .select("empresa_id, rol, activo")
+      .eq("user_id", userData.user.id)
+      .eq("activo", true)
+      .eq("rol", "propietario")
+      .maybeSingle();
+    if (relacionError) {
+      console.error("ERROR VALIDANDO VÍNCULO DEL PROPIETARIO:", relacionError);
+      return { response: NextResponse.json({ success: false, error: "No fue posible comprobar el vínculo con la empresa." }, { status: 500 }) };
+    }
+    if (!relacion || relacion.activo !== true || !relacion.empresa_id) {
+      return { response: NextResponse.json({ success: false, error: "No tienes una empresa activa vinculada como propietario." }, { status: 403 }) };
+    }
+    empresaId = Number(relacion.empresa_id);
+    if (Number.isInteger(requestedEmpresaId) && requestedEmpresaId > 0 && requestedEmpresaId !== empresaId) {
+      return { response: NextResponse.json({ success: false, error: "No puedes producir videos para otra empresa." }, { status: 403 }) };
+    }
+  } else {
+    return { response: NextResponse.json({ success: false, error: "No tienes permisos para producir videos." }, { status: 403 }) };
+  }
 
-  const { data: userData, error: userError } =
-    await supabaseAuth.auth.getUser(token);
-  if (userError || !userData.user) return false;
+  const { data: empresa, error: empresaError } = await admin
+    .from("empresas").select("id, activo").eq("id", empresaId).maybeSingle();
+  if (empresaError) {
+    console.error("ERROR VALIDANDO EMPRESA:", empresaError);
+    return { response: NextResponse.json({ success: false, error: "No fue posible comprobar la empresa." }, { status: 500 }) };
+  }
+  if (!empresa || empresa.activo !== true) {
+    return { response: NextResponse.json({ success: false, error: "La empresa no existe o está inactiva." }, { status: 403 }) };
+  }
 
-  const { data: perfil, error: perfilError } = await supabaseAuth
-    .from("perfiles")
-    .select("rol, activo")
-    .eq("user_id", userData.user.id)
-    .maybeSingle();
+  // Condición obligatoria: siempre debe existir un propietario con perfil y vínculo activos.
+  const { data: owners, error: ownersError } = await admin
+    .from("usuarios_empresas")
+    .select("user_id")
+    .eq("empresa_id", empresaId)
+    .eq("rol", "propietario")
+    .eq("activo", true);
+  if (ownersError) {
+    console.error("ERROR BUSCANDO PROPIETARIO ACTIVO:", ownersError);
+    return { response: NextResponse.json({ success: false, error: "No fue posible comprobar el propietario de la empresa." }, { status: 500 }) };
+  }
+  if (!owners?.length) {
+    return { response: NextResponse.json({ success: false, error: "No se puede producir ni subir videos: la empresa no tiene un propietario activo vinculado." }, { status: 403 }) };
+  }
 
-  return !perfilError && !!perfil && perfil.rol === "super_admin" && perfil.activo !== false;
+  const ownerIds = owners.map((owner) => owner.user_id);
+  const { data: activeProfiles, error: activeProfilesError } = await admin
+    .from("perfiles").select("user_id").in("user_id", ownerIds).eq("rol", "propietario").eq("activo", true);
+  if (activeProfilesError) {
+    console.error("ERROR VALIDANDO PERFIL DEL PROPIETARIO:", activeProfilesError);
+    return { response: NextResponse.json({ success: false, error: "No fue posible validar la cuenta del propietario." }, { status: 500 }) };
+  }
+  if (!activeProfiles?.length) {
+    return { response: NextResponse.json({ success: false, error: "No se puede producir ni subir videos: el propietario no tiene una cuenta activa." }, { status: 403 }) };
+  }
+
+  return { context: { userId: userData.user.id, role, empresaId } };
 }
 
 export async function POST(request: Request) {
@@ -2094,15 +2238,11 @@ export async function POST(request: Request) {
 
   try {
 
-    const autorizado = await verificarSuperAdmin(request);
-    if (!autorizado) {
-      return NextResponse.json(
-        { success: false, error: "Acceso exclusivo para Super Admin." },
-        { status: 403 }
-      );
-    }
-
     const formData = await request.formData();
+    const requestedEmpresaId = Number(clean(formData.get("empresaId")));
+    const access = await verificarAccesoVideo(request, requestedEmpresaId);
+    if (access.response) return access.response;
+    const empresaIdAutorizada = access.context!.empresaId;
 
 
 
@@ -2148,37 +2288,62 @@ export async function POST(request: Request) {
     if (!finalResponse.ok) return finalResponse;
 
     const finalData = await finalResponse.clone().json().catch(() => null);
-    const empresaId = Number(clean(formData.get("empresaId")));
+    const empresaId = empresaIdAutorizada;
     let librarySaved = false;
     let libraryWarning: string | null = null;
 
-    if (finalData?.videoUrl && Number.isInteger(empresaId) && empresaId > 0) {
+    if (
+      finalData?.videoUrl &&
+      finalData?.storagePath &&
+      finalData?.storageBucket === VIDEO_BUCKET &&
+      Number.isInteger(empresaId) &&
+      empresaId > 0
+    ) {
       const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-      if (!serviceKey) {
-        libraryWarning = "Falta SUPABASE_SERVICE_ROLE_KEY; el video se generó, pero no se guardó en la videoteca.";
+      const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+
+      if (!serviceKey || !supabaseUrl) {
+        libraryWarning =
+          "El video se generó y se subió, pero falta la configuración para registrarlo en la videoteca.";
       } else {
-        const admin = createClient(
-          process.env.NEXT_PUBLIC_SUPABASE_URL!,
-          serviceKey,
-          { auth: { persistSession: false, autoRefreshToken: false } }
-        );
+        const admin = createClient(supabaseUrl, serviceKey, {
+          auth: { persistSession: false, autoRefreshToken: false },
+        });
+
         const { error: saveError } = await admin.from("videos").insert({
           empresa_id: empresaId,
-          titulo: clean(formData.get("title"), "Comercial ShortBizAI") || "Comercial ShortBizAI",
+          titulo:
+            clean(formData.get("title"), "Comercial ShortBizAI") ||
+            "Comercial ShortBizAI",
           estado: "completado",
           fecha: new Date().toISOString().slice(0, 10),
           plataformas: clean(formData.get("platform")),
-          urls: { final: finalData.videoUrl },
+          urls: {
+            bucket: VIDEO_BUCKET,
+            storagePath: finalData.storagePath,
+            source: "ai",
+            falUrl: finalData.videoUrl,
+          },
         });
+
         if (saveError) {
           console.error("ERROR GUARDANDO VIDEO EN VIDEOTECA:", saveError);
-          libraryWarning = `El comercial se generó, pero no se pudo guardar en la videoteca: ${saveError.message}`;
+          const { error: removeError } = await admin.storage
+            .from(VIDEO_BUCKET)
+            .remove([finalData.storagePath]);
+          if (removeError) {
+            console.error("ERROR ELIMINANDO ARCHIVO SIN REGISTRO:", removeError);
+          }
+          libraryWarning =
+            `El archivo se subió, pero no se pudo registrar en la videoteca: ${saveError.message}`;
         } else {
           librarySaved = true;
         }
       }
     } else {
-      libraryWarning = "El comercial se generó, pero faltó identificar la empresa para guardarlo en la videoteca.";
+      libraryWarning =
+        finalData?.storageWarning ||
+        "El video se generó, pero no se pudo guardar permanentemente en la videoteca.";
     }
 
     return NextResponse.json({ ...finalData, librarySaved, libraryWarning });

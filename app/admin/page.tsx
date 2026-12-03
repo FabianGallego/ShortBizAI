@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
+import VideoUploadPanel from "@/app/components/VideoUploadPanel";
 
 type Empresa = {
   id: number;
@@ -110,9 +111,12 @@ export default function AdminPage() {
   const [empresaSeleccionada, setEmpresaSeleccionada] =
     useState<Empresa | null>(null);
 
+  const [mostrarOpcionesEmpresa, setMostrarOpcionesEmpresa] = useState(false);
+
   // Empresa activa en el productor integrado del panel Super Admin.
   const [empresaProduccionId, setEmpresaProduccionId] =
     useState<number | null>(null);
+  const [mostrarOpcionesVideo, setMostrarOpcionesVideo] = useState(false);
 
   const [videosEmpresa, setVideosEmpresa] = useState<VideoBiblioteca[]>([]);
   const [cargandoVideos, setCargandoVideos] = useState(false);
@@ -626,31 +630,50 @@ export default function AdminPage() {
       if (empresaProduccionId === null) {
         setVideosEmpresa([]);
         setErrorVideos("");
+        setCargandoVideos(false);
         return;
       }
 
       setCargandoVideos(true);
       setErrorVideos("");
 
-      const { data, error } = await supabase
-        .from("videos")
-        .select("id, empresa_id, titulo, estado, fecha, plataformas, urls")
-        .eq("empresa_id", empresaProduccionId)
-        .eq("estado", "completado")
-        .order("fecha", { ascending: false });
+      try {
+        const { data: { session }, error: sessionError } =
+          await supabase.auth.getSession();
 
-      if (cancelado) return;
+        if (sessionError || !session?.access_token) {
+          throw new Error("Tu sesión expiró. Vuelve a iniciar sesión.");
+        }
 
-      if (error) {
-        setErrorVideos(
-          `No se pudo cargar la videoteca: ${error.message}`
+        const response = await fetch(
+          `/api/videos?empresaId=${empresaProduccionId}`,
+          {
+            method: "GET",
+            headers: { Authorization: `Bearer ${session.access_token}` },
+            cache: "no-store",
+          }
         );
-        setVideosEmpresa([]);
-      } else {
-        setVideosEmpresa((data || []) as VideoBiblioteca[]);
-      }
 
-      setCargandoVideos(false);
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw new Error(result.error || "No se pudo cargar la videoteca.");
+        }
+        if (cancelado) return;
+
+        setVideosEmpresa(
+          Array.isArray(result.videos)
+            ? (result.videos as VideoBiblioteca[])
+            : []
+        );
+      } catch (err) {
+        if (cancelado) return;
+        setVideosEmpresa([]);
+        setErrorVideos(
+          err instanceof Error ? err.message : "No se pudo cargar la videoteca."
+        );
+      } finally {
+        if (!cancelado) setCargandoVideos(false);
+      }
     }
 
     cargarVideosEmpresa();
@@ -1073,148 +1096,6 @@ export default function AdminPage() {
 
         <section
           style={{
-            ...cardStyle,
-            marginBottom: "24px",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-            <div style={{ fontSize: 30 }}>🎬</div>
-            <div style={{ flex: 1, minWidth: 220 }}>
-              <h2 style={{ margin: 0, fontSize: 20, fontWeight: 800 }}>
-                Producción de videos ShortBizAI
-              </h2>
-              <p style={{ margin: "6px 0 0", color: "#71717a", fontSize: 14 }}>
-                Productor integrado en ShortBizAI. Elige un negocio y carga aquí mismo el afiche, las fotos o los videos originales.
-              </p>
-            </div>
-          </div>
-
-          <div style={{ display: "grid", gap: 10, marginTop: 18 }}>
-            {empresas.length === 0 ? (
-              <p style={{ margin: 0, color: "#71717a", fontSize: 14 }}>
-                Todavía no hay empresas registradas.
-              </p>
-            ) : empresas.map((empresa) => (
-              <div
-                key={empresa.id}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 12,
-                  flexWrap: "wrap",
-                  padding: "12px 14px",
-                  border: "1px solid #e4e4e7",
-                  borderRadius: 12,
-                }}
-              >
-                <div>
-                  <div style={{ fontWeight: 750 }}>{empresa.nombre || "Empresa sin nombre"}</div>
-                  <div style={{ marginTop: 3, fontSize: 12, color: "#71717a" }}>
-                    {empresa.ciudad || "Ciudad no registrada"} · ID {empresa.id}
-                    {empresa.activo === false ? " · Inactiva" : " · Activa"}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setEmpresaProduccionId(empresa.id)}
-                  style={{
-                    border: 0,
-                    borderRadius: 9,
-                    padding: "10px 15px",
-                    background: "#111827",
-                    color: "#ffffff",
-                    fontWeight: 700,
-                    cursor: "pointer",
-                  }}
-                >
-                  {empresaProduccionId === empresa.id ? "Empresa seleccionada" : "Producir aquí"}
-                </button>
-              </div>
-            ))}
-          </div>
-
-          {empresaProduccionId !== null && (
-            <>
-            <div style={{ marginTop: 22, border: "1px solid #d4d4d8", borderRadius: 14, overflow: "hidden" }}>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", padding: "14px 16px", background: "#f8fafc", borderBottom: "1px solid #e4e4e7" }}>
-                <div>
-                  <div style={{ fontWeight: 800 }}>Estudio de producción</div>
-                  <div style={{ color: "#64748b", fontSize: 13 }}>Empresa: {empresas.find((item) => item.id === empresaProduccionId)?.nombre || `ID ${empresaProduccionId}`}</div>
-                </div>
-                <button type="button" onClick={() => setEmpresaProduccionId(null)} style={{ border: "1px solid #cbd5e1", borderRadius: 8, padding: "8px 12px", background: "#fff", fontWeight: 700, cursor: "pointer" }}>Cerrar productor</button>
-              </div>
-              <iframe
-                title="Productor de videos ShortBizAI"
-                src={`/cliente/atraccion?empresaId=${empresaProduccionId}`}
-                style={{ display: "block", width: "100%", height: "1800px", border: 0, background: "#fff" }}
-              />
-            </div>
-
-            <section style={{ marginTop: 22, ...cardStyle }}>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-                <div>
-                  <h3 style={{ margin: 0, fontSize: 19, fontWeight: 800 }}>
-                    Videoteca del negocio
-                  </h3>
-                  <p style={{ margin: "6px 0 0", color: "#71717a", fontSize: 13 }}>
-                    Comerciales terminados asociados a {empresas.find((item) => item.id === empresaProduccionId)?.nombre || "esta empresa"}.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setVersionVideos((actual) => actual + 1)}
-                  style={{ border: "1px solid #d4d4d8", borderRadius: 9, padding: "9px 13px", background: "#fff", fontWeight: 700, cursor: "pointer" }}
-                >
-                  Actualizar lista
-                </button>
-              </div>
-
-              {cargandoVideos ? (
-                <p style={{ color: "#71717a", marginTop: 18 }}>Cargando videos...</p>
-              ) : errorVideos ? (
-                <p style={{ color: "#b91c1c", marginTop: 18 }}>{errorVideos}</p>
-              ) : videosEmpresa.length === 0 ? (
-                <div style={{ marginTop: 18, padding: 22, border: "1px dashed #d4d4d8", borderRadius: 12, color: "#71717a", textAlign: "center" }}>
-                  Todavía no hay comerciales terminados guardados para este negocio.
-                </div>
-              ) : (
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 16, marginTop: 18 }}>
-                  {videosEmpresa.map((video) => {
-                    const url = obtenerUrlFinal(video.urls);
-                    return (
-                      <article key={video.id} style={{ border: "1px solid #e4e4e7", borderRadius: 13, overflow: "hidden", background: "#fff" }}>
-                        {url ? (
-                          <video src={url} controls preload="metadata" style={{ display: "block", width: "100%", aspectRatio: "16 / 9", background: "#09090b" }} />
-                        ) : (
-                          <div style={{ aspectRatio: "16 / 9", display: "grid", placeItems: "center", background: "#f4f4f5", color: "#71717a", fontSize: 13 }}>
-                            No hay URL de reproducción disponible
-                          </div>
-                        )}
-                        <div style={{ padding: 14 }}>
-                          <div style={{ fontWeight: 800 }}>{video.titulo || `Comercial #${video.id}`}</div>
-                          <div style={{ marginTop: 5, color: "#71717a", fontSize: 12 }}>
-                            {video.fecha ? new Date(`${video.fecha}T12:00:00`).toLocaleDateString("es-US") : "Fecha no registrada"}
-                            {video.plataformas ? ` · ${video.plataformas}` : ""}
-                          </div>
-                          {url && (
-                            <a href={url} target="_blank" rel="noreferrer" download style={{ display: "inline-block", marginTop: 12, color: "#1d4ed8", fontSize: 13, fontWeight: 700 }}>
-                              Abrir / descargar video
-                            </a>
-                          )}
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-            </>
-          )}
-        </section>
-
-        <section
-          style={{
             background:
               "#ffffff",
             borderRadius:
@@ -1552,11 +1433,10 @@ export default function AdminPage() {
                           }
                         >
                           <button
-                            onClick={() =>
-                              abrirPropietario(
-                                empresa
-                              )
-                            }
+                            onClick={() => {
+                              setEmpresaSeleccionada(empresa);
+                              setMostrarOpcionesEmpresa(true);
+                            }}
                             style={{
                               border:
                                 "1px solid #d4d4d8",
@@ -1584,6 +1464,76 @@ export default function AdminPage() {
           )}
         </section>
       </div>
+
+      {mostrarOpcionesEmpresa && empresaSeleccionada && (
+        <div style={{ position: "fixed", inset: 0, zIndex: 1200, background: "rgba(0,0,0,0.55)", display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
+          <div style={{ width: "100%", maxWidth: 520, background: "#fff", borderRadius: 18, overflow: "hidden", boxShadow: "0 25px 70px rgba(0,0,0,0.25)" }}>
+            <div style={{ background: "#111827", color: "#fff", padding: "20px 22px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+              <div>
+                <div style={{ fontSize: 20, fontWeight: 800 }}>Administrar negocio</div>
+                <div style={{ marginTop: 4, color: "#d1d5db", fontSize: 13 }}>{empresaSeleccionada.nombre || `Empresa ${empresaSeleccionada.id}`}</div>
+              </div>
+              <button type="button" onClick={() => { setMostrarOpcionesEmpresa(false); setEmpresaSeleccionada(null); }} style={{ border: 0, background: "rgba(255,255,255,.12)", color: "#fff", borderRadius: 8, width: 36, height: 36, fontSize: 22, cursor: "pointer" }}>×</button>
+            </div>
+            <div style={{ padding: 22, display: "grid", gap: 12 }}>
+              <button type="button" onClick={() => { const empresa = empresaSeleccionada; setMostrarOpcionesEmpresa(false); abrirPropietario(empresa); }} style={{ textAlign: "left", padding: 18, border: "1px solid #d4d4d8", borderRadius: 12, background: "#fff", cursor: "pointer" }}>
+                <div style={{ fontWeight: 800, fontSize: 16 }}>Crear acceso</div>
+                <div style={{ color: "#71717a", fontSize: 13, marginTop: 5 }}>Crear o gestionar el acceso del propietario de este negocio.</div>
+              </button>
+              <button type="button" onClick={() => { setEmpresaProduccionId(empresaSeleccionada.id); setMostrarOpcionesEmpresa(false); setMostrarOpcionesVideo(true); setVersionVideos(v => v + 1); }} style={{ textAlign: "left", padding: 18, border: "1px solid #d4d4d8", borderRadius: 12, background: "#fff", cursor: "pointer" }}>
+                <div style={{ fontWeight: 800, fontSize: 16 }}>Opciones con video</div>
+                <div style={{ color: "#71717a", fontSize: 13, marginTop: 5 }}>Generación con IA, subida manual y videoteca compartida.</div>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {mostrarOpcionesVideo && empresaProduccionId !== null && (
+        <div style={{ position: "fixed", inset: 0, zIndex: 1150, background: "rgba(0,0,0,0.6)", display: "flex", alignItems: "stretch", justifyContent: "center", padding: 18, overflowY: "auto" }}>
+          <div style={{ width: "100%", maxWidth: 1180, margin: "auto", background: "#f4f4f5", borderRadius: 18, overflow: "hidden", maxHeight: "calc(100vh - 36px)", display: "flex", flexDirection: "column" }}>
+            <div style={{ background: "#111827", color: "#fff", padding: "16px 20px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+              <div>
+                <div style={{ fontSize: 20, fontWeight: 800 }}>Opciones con video</div>
+                <div style={{ color: "#d1d5db", fontSize: 13, marginTop: 3 }}>{empresas.find(e => e.id === empresaProduccionId)?.nombre || `Empresa ${empresaProduccionId}`}</div>
+              </div>
+              <button type="button" onClick={() => { setMostrarOpcionesVideo(false); setEmpresaProduccionId(null); }} style={{ border: 0, background: "rgba(255,255,255,.12)", color: "#fff", borderRadius: 8, padding: "9px 13px", cursor: "pointer", fontWeight: 700 }}>Cerrar ×</button>
+            </div>
+            <div style={{ padding: 18, overflowY: "auto", display: "grid", gap: 18 }}>
+              <section style={{ background: "#fff", border: "1px solid #e4e4e7", borderRadius: 14, padding: 16 }}>
+                <h3 style={{ margin: "0 0 8px", fontSize: 18 }}>Generación de videos con IA</h3>
+                <p style={{ margin: "0 0 12px", color: "#71717a", fontSize: 13 }}>Abre el productor de ShortBizAI para crear un comercial para esta empresa.</p>
+                <a href={`/cliente/atraccion?empresaId=${empresaProduccionId}`} target="_blank" rel="noreferrer" style={{ display: "inline-block", background: "#111827", color: "#fff", borderRadius: 9, padding: "10px 15px", textDecoration: "none", fontWeight: 700 }}>Abrir productor IA</a>
+              </section>
+              <VideoUploadPanel empresaId={empresaProduccionId} onUploaded={() => setVersionVideos(v => v + 1)} />
+              <section style={{ background: "#fff", border: "1px solid #e4e4e7", borderRadius: 14, padding: 16 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: 18 }}>Videoteca del negocio</h3>
+                    <p style={{ margin: "5px 0 0", color: "#71717a", fontSize: 13 }}>Videos IA y videos subidos manualmente para esta empresa.</p>
+                  </div>
+                  <button type="button" onClick={() => setVersionVideos(v => v + 1)} style={{ border: "1px solid #d4d4d8", background: "#fff", borderRadius: 8, padding: "8px 12px", cursor: "pointer", fontWeight: 700 }}>Actualizar lista</button>
+                </div>
+                {cargandoVideos ? <p>Cargando videos...</p> : errorVideos ? <p style={{ color: "#b91c1c" }}>{errorVideos}</p> : videosEmpresa.length === 0 ? <p style={{ color: "#71717a", padding: 18, textAlign: "center" }}>Todavía no hay comerciales terminados para este negocio.</p> : (
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(190px, 1fr))", gap: 14, marginTop: 16 }}>
+                    {videosEmpresa.map(video => {
+                      const url = obtenerUrlFinal(video.urls);
+                      return <article key={video.id} style={{ border: "1px solid #e4e4e7", borderRadius: 12, overflow: "hidden", background: "#fff" }}>
+                        {url ? <video src={url} controls preload="metadata" style={{ display: "block", width: "100%", aspectRatio: "9 / 16", objectFit: "contain", background: "#09090b" }} /> : <div style={{ aspectRatio: "9 / 16", display: "grid", placeItems: "center", color: "#71717a", fontSize: 12 }}>Sin URL disponible</div>}
+                        <div style={{ padding: 10 }}>
+                          <div style={{ fontWeight: 750, fontSize: 13 }}>{video.titulo || `Comercial #${video.id}`}</div>
+                          <div style={{ color: "#71717a", fontSize: 11, marginTop: 4 }}>{video.fecha ? new Date(`${video.fecha}T12:00:00`).toLocaleDateString("es-US") : "Fecha no registrada"}</div>
+                          {url && <a href={url} target="_blank" rel="noreferrer" style={{ display: "inline-block", marginTop: 8, color: "#1d4ed8", fontSize: 12, fontWeight: 700 }}>Abrir / descargar</a>}
+                        </div>
+                      </article>;
+                    })}
+                  </div>
+                )}
+              </section>
+            </div>
+          </div>
+        </div>
+      )}
 
       {mostrarFormulario && (
         <div
