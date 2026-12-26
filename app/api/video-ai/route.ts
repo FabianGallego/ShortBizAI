@@ -1,5 +1,6 @@
 import { fal } from "@fal-ai/client";
-
+import ffmpegStatic from "ffmpeg-static";
+import ffprobeStatic from "ffprobe-static";
 
 import {
   createAiDirectorPlan,
@@ -8,10 +9,7 @@ import {
 
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-
 import { spawn } from "node:child_process";
-import ffmpegStatic from "ffmpeg-static";
-import ffprobeStatic from "ffprobe-static";
 import { randomUUID } from "node:crypto";
 
 import {
