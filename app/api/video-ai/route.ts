@@ -1,5 +1,6 @@
 import { fal } from "@fal-ai/client";
 
+
 import {
   createAiDirectorPlan,
   type AiDirectorInput,
@@ -9,6 +10,8 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 
 import { spawn } from "node:child_process";
+import ffmpegStatic from "ffmpeg-static";
+import ffprobeStatic from "ffprobe-static";
 import { randomUUID } from "node:crypto";
 
 import {
@@ -182,7 +185,13 @@ function getAdFields(formData: FormData): AdFields {
 
 async function probeMedia(filePath: string): Promise<{ duration: number; hasAudio: boolean }> {
   return new Promise((resolve, reject) => {
-    const ffprobePath = process.env.FFPROBE_PATH || "ffprobe";
+    const ffprobePath = process.env.FFPROBE_PATH || ffprobeStatic.path;
+
+    if (!ffprobePath) {
+      reject(new Error("No se encontró el ejecutable FFprobe. Instala ffprobe-static o configura FFPROBE_PATH."));
+      return;
+    }
+
     const child = spawn(
       ffprobePath,
       [
@@ -198,12 +207,17 @@ async function probeMedia(filePath: string): Promise<{ duration: number; hasAudi
     let stderr = "";
     child.stdout.on("data", (chunk: Buffer) => { stdout += chunk.toString(); });
     child.stderr.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString()).slice(-4000); });
-    child.once("error", reject);
+
+    child.once("error", (error) => {
+      reject(new Error(`No se pudo ejecutar FFprobe: ${error.message}`));
+    });
+
     child.once("close", (code) => {
       if (code !== 0) {
-        reject(new Error(`No se pudo analizar el MP4 con ffprobe: ${stderr}`));
+        reject(new Error(`No se pudo analizar el archivo con FFprobe (código ${code}): ${stderr}`));
         return;
       }
+
       try {
         const parsed = JSON.parse(stdout);
         const duration = Number(parsed.format?.duration);
@@ -212,7 +226,9 @@ async function probeMedia(filePath: string): Promise<{ duration: number; hasAudi
         }
         resolve({
           duration,
-          hasAudio: Array.isArray(parsed.streams) && parsed.streams.some((stream: { codec_type?: string }) => stream.codec_type === "audio"),
+          hasAudio: Array.isArray(parsed.streams) && parsed.streams.some(
+            (stream: { codec_type?: string }) => stream.codec_type === "audio"
+          ),
         });
       } catch (error) {
         reject(error);
@@ -229,101 +245,43 @@ async function probeMedia(filePath: string): Promise<{ duration: number; hasAudi
 
 
 
-function runFfmpeg(
-
-  args: string[],
-
-  cwd: string
-
-): Promise<void> {
-
+function runFfmpeg(args: string[], cwd: string): Promise<void> {
   return new Promise((resolve, reject) => {
+    const ffmpegPath = process.env.FFMPEG_PATH || ffmpegStatic;
 
-    const ffmpegPath =
-
-      process.env.FFMPEG_PATH || "ffmpeg";
-
-
+    if (!ffmpegPath) {
+      reject(new Error("No se encontró el ejecutable FFmpeg. Instala ffmpeg-static o configura FFMPEG_PATH."));
+      return;
+    }
 
     const child = spawn(
-
       ffmpegPath,
-
       ["-hide_banner", "-loglevel", "error", ...args],
-
       {
-
         cwd,
-
         windowsHide: true,
-
         stdio: ["ignore", "ignore", "pipe"],
-
       }
-
     );
 
-
-
     let stderr = "";
-
-
-
     child.stderr.on("data", (chunk: Buffer) => {
-
-      stderr = (
-
-        stderr + chunk.toString()
-
-      ).slice(-12000);
-
+      stderr = (stderr + chunk.toString()).slice(-12000);
     });
-
-
 
     child.once("error", (error) => {
-
-      reject(
-
-        new Error(
-
-          `No se pudo ejecutar FFmpeg. Instálalo en el servidor o configura FFMPEG_PATH. ${error.message}`
-
-        )
-
-      );
-
+      reject(new Error(`No se pudo ejecutar FFmpeg: ${error.message}`));
     });
-
-
 
     child.once("close", (code) => {
-
       if (code === 0) {
-
         resolve();
-
       } else {
-
-        reject(
-
-          new Error(
-
-            `FFmpeg terminó con código ${code}: ${stderr}`
-
-          )
-
-        );
-
+        reject(new Error(`FFmpeg terminó con código ${code}: ${stderr}`));
       }
-
     });
-
   });
-
 }
-
-
 
 /* =========================================================
 
@@ -1459,7 +1417,7 @@ async function generateVoiceover(
   const phrases = languagePhrases[fields.languageCode] || languagePhrases["Spanish (Latin America)"];
   const generatedNarration = [
     fields.title ? `${fields.title}.` : (fields.campaignBrand ? `${phrases.discover} ${fields.campaignBrand}.` : "Una nueva experiencia está por comenzar."),
-    fields.description ? `${fields.description}.` : "Hay lugares que merecen ser descubiertos y momentos que vale la pena vivir.",
+    fields.description ? `${fields.description}.` : "Descubre lo que hace especial a esta empresa y conoce sus servicios.",
     fields.offer ? `${phrases.offer}: ${fields.offer}.` : "",
     fields.price ? `${phrases.price}: ${fields.price}.` : "",
     fields.cta ? `${fields.cta}.` : "",
@@ -1494,7 +1452,7 @@ async function generateVoiceover(
 
         style_instructions:
 
-          `Interpret the exact supplied copy in ${fields.languageCode} as an intimate, premium documentary storyteller, NOT as a traditional radio or television commercial announcer. ${voiceCharacter}; calm authority; conversational storytelling; measured pace; expressive but restrained emotion; meaningful pauses at ellipses and sentence boundaries; subtle changes of intensity; precise diction without sounding over-enunciated. Make the listener feel invited into a travel story. Avoid salesy projection, exaggerated enthusiasm, theatrical acting, robotic cadence and a flat read. Do not add words, invent facts or translate brand names.`, 
+          `Interpret the exact supplied copy in ${fields.languageCode} as an intimate, premium documentary storyteller, NOT as a traditional radio or television commercial announcer. ${voiceCharacter}; calm authority; conversational storytelling; measured pace; expressive but restrained emotion; meaningful pauses at ellipses and sentence boundaries; subtle changes of intensity; precise diction without sounding over-enunciated. Make the listener feel connected to the business, its services and the experience being presented. Avoid salesy projection, exaggerated enthusiasm, theatrical acting, robotic cadence and a flat read. Do not add words, invent facts or translate brand names.`, 
 
         voice: ((["Charon", "Puck", "Fenrir", "Orus", "Kore", "Aoede", "Zephyr"].includes(fields.voice) ? fields.voice : "Fenrir") as any),
 

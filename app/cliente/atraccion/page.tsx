@@ -1203,7 +1203,7 @@ async function handlePrepareVideo(data: VideoFormData) {
                   onChange={(event) =>
                     updatePremiumField("title", event.target.value)
                   }
-                  placeholder="Ej. Descubre Washington con My Travel Col Tour"
+                  placeholder="Ej. Presenta los servicios de tu empresa"
                   className="mt-2 w-full rounded-xl border border-gray-300 px-4 py-3 text-sm outline-none focus:border-blue-500"
                 />
               </div>
@@ -1255,7 +1255,7 @@ async function handlePrepareVideo(data: VideoFormData) {
                     updatePremiumField("description", event.target.value)
                   }
                   rows={3}
-                  placeholder="Describe el viaje, el servicio, la experiencia o el producto."
+                  placeholder="Describe los servicios, productos o experiencias que ofrece tu empresa."
                   className="mt-2 w-full resize-y rounded-xl border border-gray-300 px-4 py-3 text-sm outline-none focus:border-blue-500"
                 />
               </div>
@@ -1277,7 +1277,7 @@ async function handlePrepareVideo(data: VideoFormData) {
                     onChange={(event) =>
                       updatePremiumField("offer", event.target.value)
                     }
-                    placeholder="Ej. Excursión especial de fin de semana"
+                    placeholder="Ej. Oferta especial para tus clientes"
                     className="mt-2 w-full rounded-xl border border-gray-300 px-4 py-3 text-sm outline-none focus:border-blue-500"
                   />
                 </div>
@@ -1296,7 +1296,7 @@ async function handlePrepareVideo(data: VideoFormData) {
                     onChange={(event) =>
                       updatePremiumField("price", event.target.value)
                     }
-                    placeholder="Ej. $360 por persona"
+                    placeholder="Precio del servicio, si corresponde"
                     className="mt-2 w-full rounded-xl border border-gray-300 px-4 py-3 text-sm outline-none focus:border-blue-500"
                   />
                 </div>
@@ -1318,7 +1318,7 @@ async function handlePrepareVideo(data: VideoFormData) {
                   onChange={(event) =>
                     updatePremiumField("cta", event.target.value)
                   }
-                  placeholder="Reserva tu lugar hoy"
+                  placeholder="Contáctanos"
                   className="mt-2 w-full rounded-xl border border-gray-300 px-4 py-3 text-sm outline-none focus:border-blue-500"
                 />
               </div>

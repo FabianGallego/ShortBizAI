@@ -314,25 +314,6 @@ export default function SceneBuilder({
 
     // Construye una secuencia de mensajes: cada fotografía recibe
     // un único texto, en lugar de repetir todos los campos en todas.
-    const contexto = normalizarTexto(
-      `${prompt} ${title} ${description} ${offer}`
-    );
-
-    const esViajeWashington =
-      contexto.includes("washington") ||
-      contexto.includes("anditrans");
-
-    const mensajesViaje = [
-      "ESCÁPATE A WASHINGTON",
-      "VEN Y DISFRUTA",
-      "DESCUBRE UNA CIUDAD LLENA DE HISTORIA",
-      "UNA NOCHE DE HOTEL INCLUIDA",
-      "ALMUERZO BUFFET INCLUIDO",
-      "24 Y 25 DE OCTUBRE",
-      "$360 POR PERSONA",
-      "RESERVAS: 929-599-8459",
-    ];
-
     const frasesDescripcion = description
       .split(/\n+|(?<=[.!?])\s+/)
       .map((frase) => frase.trim())
@@ -348,9 +329,7 @@ export default function SceneBuilder({
       lista.findIndex((otro) => normalizarTexto(otro) === normalizarTexto(mensaje)) === index
     );
 
-    const mensajes = esViajeWashington
-      ? mensajesViaje
-      : mensajesGenericos;
+    const mensajes = mensajesGenericos;
 
     const inputs: VideoSceneInput[] = imageUrls.map(
       (imageUrl, index) => {
